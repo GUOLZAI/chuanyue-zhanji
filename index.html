@@ -7206,6 +7206,806 @@ window.__game = {
   startLevel = function (i) { state.lives = 3; _sl14(i); };
 })();
 
+
+/* ===================== 像素风格：低分辨率渲染 + 最近邻放大 + 有限色板 ===================== */
+(function pixelStyle() {
+  const PX = window.__PX = { hLand: 240, hPort: 400, levels: 0, dither: 0.0 };
+  renderer.setPixelRatio(1);
+  const rt = new THREE.WebGLRenderTarget(2, 2, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true, stencilBuffer: false });
+  rt.texture.generateMipmaps = false;
+  const quadScene = new THREE.Scene();
+  const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const qmat = new THREE.ShaderMaterial({
+    depthTest: false, depthWrite: false,
+    uniforms: { tD: { value: rt.texture }, res: { value: new THREE.Vector2(2, 2) } },
+    vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
+    fragmentShader: [
+      "uniform sampler2D tD; uniform vec2 res; varying vec2 vUv;",
+      "vec3 toSRGB(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0/2.4)) - 0.055, step(vec3(0.0031308), c)); }",
+      "float bayer(vec2 p){ vec2 a = mod(p, 2.0); vec2 b = mod(floor(p / 2.0), 2.0);",
+      "  float i = 2.0 * a.x + 3.0 * a.y - 4.0 * a.x * a.y; float j = 2.0 * b.x + 3.0 * b.y - 4.0 * b.x * b.y; return (4.0 * i + j) / 16.0; }",
+      "void main(){",
+      "  vec2 uv = (floor(vUv * res) + 0.5) / res;",
+      "  vec3 c = toSRGB(texture2D(tD, uv).rgb);",
+      "  float l = dot(c, vec3(0.299, 0.587, 0.114)); c = mix(vec3(l), c, 1.12);",
+      "  vec2 p = floor(vUv * res); float d = 0.0;",
+      "  vec3 q = floor(clamp(c, 0.0, 1.0) * 255.0 / 17.0 + 0.5 + d) * 17.0 / 255.0;",
+      "  gl_FragColor = vec4(q, 1.0); }"
+    ].join("\n")
+  });
+  quadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), qmat));
+
+  function fit() {
+    const W = innerWidth, H = innerHeight;
+    const portrait = H > W;
+    const s = Math.max(2, Math.round(H / (portrait ? PX.hPort : PX.hLand)));
+    const lw = Math.max(2, Math.ceil(W / s)), lh = Math.max(2, Math.ceil(H / s));
+    renderer.setSize(lw, lh, false);
+    const cv = renderer.domElement;
+    cv.style.width = (lw * s) + "px"; cv.style.height = (lh * s) + "px";
+    cv.style.imageRendering = "pixelated";
+    cv.style.position = "absolute"; cv.style.left = "0"; cv.style.top = "0";
+    rt.setSize(lw, lh);
+    qmat.uniforms.res.value.set(lw, lh);
+    PX.scale = s; PX.lw = lw; PX.lh = lh;
+  }
+  fit();
+  addEventListener("resize", fit);
+
+  const _render = renderer.render.bind(renderer);
+  renderer.render = function (sc, cam) {
+    if (sc !== scene) return _render(sc, cam);
+    renderer.setRenderTarget(rt);
+    _render(scene, camera);
+    renderer.setRenderTarget(null);
+    _render(quadScene, quadCam);
+  };
+  PX.rt = rt; PX.qmat = qmat;
+
+  // HUD / 卡片：像素风面板
+  const st = document.createElement("style");
+  st.textContent = [
+    ".panel, .card { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; border-radius: 0 !important; clip-path: none !important; }",
+    ".panel { background: #0d3a66 !important; border: 3px solid #e8f6ff !important; box-shadow: 3px 3px 0 #06203c, inset 0 0 0 2px #2f7fc4 !important; }",
+    ".card { background: #0d3f70 !important; border: 4px solid #e8f6ff !important; box-shadow: 6px 6px 0 #06203c, inset 0 0 0 3px #2f7fc4 !important; }",
+    ".bar, .bar > i { border-radius: 0 !important; }",
+    ".bar { border: 2px solid #e8f6ff !important; background: #06203c !important; }",
+    ".bar > i { background: #5ef0a8 !important; }",
+    ".bar.sh > i, #boss .bar > i { background: #ffc24a !important; }",
+    ".card .btn { border-radius: 0 !important; clip-path: none !important; background: #ff9a2e !important; border: 3px solid #fff !important; box-shadow: 4px 4px 0 #7a3a00 !important; }",
+    ".card .btn.alt { background: #2f7fc4 !important; box-shadow: 4px 4px 0 #06203c !important; }",
+    ".lvls span { border-radius: 0 !important; border: 2px solid #bfe6ff !important; background: #15538c !important; }",
+    "#fire { border-radius: 0 !important; clip-path: polygon(25% 0,75% 0,75% 8%,92% 8%,92% 25%,100% 25%,100% 75%,92% 75%,92% 92%,75% 92%,75% 100%,25% 100%,25% 92%,8% 92%,8% 75%,0 75%,0 25%,8% 25%,8% 8%,25% 8%); background: #ff9a2e !important; border: none !important; box-shadow: none !important; }",
+    "#toast, #warn { }",
+    ".hud, .card { text-shadow: 2px 2px 0 #06203c !important; }",
+    "#banner.bossban { border-radius: 0 !important; }",
+    "#lock { border-radius: 0 !important; border-width: 3px !important; }",
+    "canvas { image-rendering: pixelated; image-rendering: crisp-edges; }"
+  ].join("\n");
+  document.head.appendChild(st);
+})();
+
+
+/* ===================== 像素驾驶室：把仪表台移进视野，重画像素仪表，补按钮、开关、铆钉与高光阴影 ===================== */
+(function pixelCockpit() {
+  const cv = renderer.domElement;
+  const s = window.__PX ? window.__PX.scale : 3;
+  // 视野：底部能看到仪表台
+  const _fitFov = fitFov;
+  fitFov = function () {
+    _fitFov();
+    const aspect = innerWidth / innerHeight;
+    if (aspect >= 1) camera.setViewOffset(innerWidth, innerHeight, 0, +innerHeight * 0.15, innerWidth, innerHeight);
+    else camera.setViewOffset(innerWidth, innerHeight, 0, +innerHeight * 0.15, innerWidth, innerHeight);
+    camera.updateProjectionMatrix();
+  };
+  fitFov();
+
+  const mkTex = (w, h, draw) => {
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const g = c.getContext("2d"); g.imageSmoothingEnabled = false;
+    const t = new THREE.CanvasTexture(c);
+    t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false;
+    t.colorSpace = THREE.SRGBColorSpace;
+    const api = { c, g, t, w, h, draw };
+    draw(api, 0);
+    t.needsUpdate = true;
+    return api;
+  };
+  const R = (g, x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+  // 像素圆
+  const circ = (g, cx, cy, r, col, fill) => {
+    g.fillStyle = col;
+    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+      const d = Math.sqrt(x * x + y * y);
+      if (fill ? d <= r + 0.3 : (d <= r + 0.4 && d >= r - 0.7)) g.fillRect(cx + x, cy + y, 1, 1);
+    }
+  };
+  const line = (g, x0, y0, x1, y1, col) => {
+    g.fillStyle = col;
+    let dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx - dy;
+    for (let i = 0; i < 200; i++) { g.fillRect(x0, y0, 1, 1); if (x0 === x1 && y0 === y1) break; const e2 = 2 * err; if (e2 > -dy) { err -= dy; x0 += sx; } if (e2 < dx) { err += dx; y0 += sy; } }
+  };
+
+  // ---- 雷达 ----
+  const radarPx = mkTex(48, 48, (a, t) => {
+    const g = a.g;
+    R(g, 0, 0, 48, 48, "#06263a");
+    R(g, 0, 0, 48, 1, "#0d4a66"); R(g, 0, 47, 48, 1, "#031520");
+    circ(g, 24, 24, 22, "#1f7fa0", true);
+    circ(g, 24, 24, 21, "#0a3550", true);
+    for (const r of [7, 14, 20]) circ(g, 24, 24, r, "#2aa7b8", false);
+    R(g, 24, 3, 1, 42, "#1d7f95"); R(g, 3, 24, 42, 1, "#1d7f95");
+    for (let i = 0; i < 12; i++) { const an = i / 12 * Math.PI * 2; g.fillStyle = "#7fe8f0"; g.fillRect(Math.round(24 + Math.cos(an) * 21), Math.round(24 + Math.sin(an) * 21), 1, 1); }
+    const sw = t * 2.2;
+    for (let k = 0; k < 6; k++) {
+      const aa = sw - k * 0.09;
+      line(g, 24, 24, Math.round(24 + Math.cos(aa) * 20), Math.round(24 + Math.sin(aa) * 20), k === 0 ? "#c8fff0" : (k < 3 ? "#4fd8b8" : "#1f8f80"));
+    }
+    const dots = state.enemies.map(e => e.g.position).concat(state.boss ? [state.boss.g.position] : []);
+    for (const p of dots) {
+      const x = Math.round(24 + (p.x - state.px) * 0.6), y = Math.round(24 + p.z * 0.085);
+      if (Math.hypot(x - 24, y - 24) < 20) { const big = state.boss && p === state.boss.g.position; R(g, x - 1, y - 1, big ? 3 : 2, big ? 3 : 2, big ? "#ff5a4a" : "#ffd166"); }
+    }
+    // 本机三角
+    R(g, 24, 22, 1, 1, "#ffffff"); R(g, 23, 23, 3, 1, "#bffff0"); R(g, 22, 24, 5, 1, "#7fffe0");
+    // 扫描线
+    for (let y = 1; y < 47; y += 2) { g.fillStyle = "rgba(0,0,0,0.18)"; g.fillRect(1, y, 46, 1); }
+  });
+  // ---- 仪表：左屏（速度 + 高度），右屏（机体 + 武器能量） ----
+  const dialPx = (g, cx, cy, r, val, col, label) => {
+    circ(g, cx, cy, r + 2, "#0a1a28", true);
+    circ(g, cx, cy, r + 1, "#9fb4c4", false);
+    circ(g, cx, cy, r, "#0e2c42", true);
+    for (let i = 0; i <= 8; i++) {
+      const an = Math.PI * 0.75 + i / 8 * Math.PI * 1.5;
+      const x = Math.round(cx + Math.cos(an) * (r - 1)), y = Math.round(cy + Math.sin(an) * (r - 1));
+      R(g, x, y, 1, 1, i >= 7 ? "#ff8a6a" : "#d8ecf8");
+    }
+    const v = clamp(val, 0, 1);
+    const steps = 24;
+    for (let i = 0; i <= Math.round(v * steps); i++) {
+      const an = Math.PI * 0.75 + i / steps * Math.PI * 1.5;
+      R(g, Math.round(cx + Math.cos(an) * (r - 3)), Math.round(cy + Math.sin(an) * (r - 3)), 1, 1, col);
+    }
+    const an = Math.PI * 0.75 + v * Math.PI * 1.5;
+    line(g, cx, cy, Math.round(cx + Math.cos(an) * (r - 3)), Math.round(cy + Math.sin(an) * (r - 3)), "#ffffff");
+    R(g, cx - 1, cy - 1, 3, 3, "#c9d5df"); R(g, cx, cy, 1, 1, "#3b4a5a");
+  };
+  const bar = (g, x, y, w, h, v, col) => {
+    R(g, x, y, w, h, "#04141f"); R(g, x + 1, y + 1, w - 2, h - 2, "#0e2c42");
+    const n = Math.round(clamp(v, 0, 1) * (w - 2));
+    for (let i = 0; i < n; i += 2) R(g, x + 1 + i, y + 1, 1, h - 2, col);
+  };
+  const seg = (g, x, y, str, col) => { // 迷你像素数字
+    const F = { "0": ["111","101","101","101","111"], "1": ["010","110","010","010","111"], "2": ["111","001","111","100","111"], "3": ["111","001","111","001","111"], "4": ["101","101","111","001","001"], "5": ["111","100","111","001","111"], "6": ["111","100","111","101","111"], "7": ["111","001","010","010","010"], "8": ["111","101","111","101","111"], "9": ["111","101","111","001","111"] };
+    let cx = x;
+    for (const ch of str) { const f = F[ch]; if (f) for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++) if (f[r][c] === "1") R(g, cx + c, y + r, 1, 1, col); cx += 4; }
+  };
+  const leftPx = mkTex(64, 40, (a, t) => {
+    const g = a.g;
+    R(g, 0, 0, 64, 40, "#0b2236");
+    R(g, 0, 0, 64, 1, "#2f5a78"); R(g, 0, 39, 64, 1, "#05101a");
+    const spd = 0.55 + 0.1 * Math.sin(state.time * 3) + state.level * 0.08;
+    dialPx(g, 19, 20, 13, spd, "#5fd0ff");
+    const alt = 0.5 + 0.25 * Math.sin(state.py * 0.12) ;
+    dialPx(g, 46, 20, 13, alt, "#ffd166");
+    // 标签：像素小字 SPD / ALT
+    const lab = (x, str) => { g.fillStyle = "#bfe6ff"; };
+    R(g, 14, 35, 3, 1, "#bfe6ff"); R(g, 18, 35, 3, 1, "#bfe6ff"); R(g, 22, 35, 3, 1, "#bfe6ff");
+    R(g, 41, 35, 3, 1, "#ffe2a0"); R(g, 45, 35, 3, 1, "#ffe2a0"); R(g, 49, 35, 3, 1, "#ffe2a0");
+    seg(g, 15, 27, String(Math.round(620 + spd * 300)).slice(0, 3), "#9fe6ff");
+    seg(g, 42, 27, String(Math.round(1200 + state.py * 30)).slice(0, 3), "#ffe2a0");
+    for (let y = 1; y < 39; y += 2) { g.fillStyle = "rgba(0,0,0,0.16)"; g.fillRect(1, y, 62, 1); }
+  });
+  const rightPx = mkTex(64, 40, (a, t) => {
+    const g = a.g;
+    R(g, 0, 0, 64, 40, "#0b2236");
+    R(g, 0, 0, 64, 1, "#2f5a78"); R(g, 0, 39, 64, 1, "#05101a");
+    const hull = state.hull / 100;
+    dialPx(g, 18, 19, 13, hull, hull < 0.3 ? "#ff6a4a" : "#6cf0a0");
+    seg(g, 12, 34, String(Math.max(0, Math.ceil(state.hull))).padStart(3, "0"), hull < 0.3 ? "#ff9a7a" : "#a8ffd0");
+    // 武器能量条 + 支援灯
+    R(g, 36, 5, 24, 1, "#bfe6ff");
+    bar(g, 36, 8, 24, 5, 0.7 + 0.3 * Math.sin(state.time * 1.7), "#5fe3ff");
+    bar(g, 36, 15, 24, 5, state.phase === "boss" && state.boss ? state.boss.hp / state.boss.maxhp : 1, "#ffb347");
+    for (let i = 0; i < 3; i++) { const on = i < state.lives; R(g, 37 + i * 8, 24, 6, 6, "#04141f"); R(g, 38 + i * 8, 25, 4, 4, on ? "#6cf0a0" : "#2a3a4b"); }
+    // 波形
+    for (let x = 0; x < 24; x++) { const y = 35 + Math.round(Math.sin(x * 0.7 + state.time * 6) * 2); R(g, 36 + x, y, 1, 1, "#7fffe0"); }
+    for (let y = 1; y < 39; y += 2) { g.fillStyle = "rgba(0,0,0,0.16)"; g.fillRect(1, y, 62, 1); }
+  });
+  const sidePx = (label) => mkTex(32, 20, (a, t) => {
+    const g = a.g;
+    R(g, 0, 0, 32, 20, "#06283a");
+    R(g, 0, 0, 32, 1, "#5fe3ff"); R(g, 0, 19, 32, 1, "#1d6f8a");
+    for (let k = 0; k < 4; k++) { const w = 8 + ((Math.floor(t * 3) + k * 2) % 5) * 3; R(g, 3, 4 + k * 4, 26, 2, "#0e3a52"); R(g, 3, 4 + k * 4, Math.min(26, w + k), 2, k === 3 ? "#ffb347" : "#5fe3ff"); }
+  });
+
+  // 替换三块主屏幕的贴图
+  const swap = (mesh, api) => { mesh.material.map = api.t; mesh.material.needsUpdate = true; };
+  swap(radarMesh, radarPx);
+  swap(gaugeMesh, leftPx);
+  swap(gaugeMesh2, rightPx);
+  // 侧屏：找到带 map 的侧屏平面
+  const sideScreens = [];
+  cockpit.traverse(o => { if (o.isMesh && o.geometry.type === "PlaneGeometry" && o.material.map && ![radarMesh, gaugeMesh, gaugeMesh2].includes(o)) sideScreens.push(o); });
+  sideScreens.sort((a, b) => a.position.x - b.position.x);
+  const sideApis = [];
+  sideScreens.forEach((m, i) => { if (m.geometry.parameters.width < 1) { const ap = sidePx(i); sideApis.push(ap); swap(m, ap); } });
+
+  const _di = drawInstruments;
+  let pt = 0;
+  drawInstruments = function (dt) {
+    _di(dt);
+    pt += dt; if (pt < 0.08) return; pt = 0;
+    radarPx.draw(radarPx, state.time); radarPx.t.needsUpdate = true;
+    leftPx.draw(leftPx, state.time); leftPx.t.needsUpdate = true;
+    rightPx.draw(rightPx, state.time); rightPx.t.needsUpdate = true;
+    for (const ap of sideApis) { ap.draw(ap, state.time); ap.t.needsUpdate = true; }
+  };
+
+  // ---- 仪表台正面：朝向飞行员的斜面，放按钮、开关、指示灯、铆钉 ----
+  const box = (w, h, d, m) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  const lam = (hex) => new THREE.MeshLambertMaterial({ color: hex });
+  const basic = (hex) => new THREE.MeshBasicMaterial({ color: hex });
+  const mPanel = lam(0x31465c), mPanelHi = lam(0x4a6580), mPanelLo = lam(0x1d2c3c), mEdge = lam(0x8fa4b6), mFrame = lam(0x22303e);
+  const detail = new THREE.Group(); cockpit.add(detail);
+  cockpit.userData.pxDetail = detail;
+
+  // 前脸面板（dashFront 在 (0,-1.12,-0.62)，rotation.x=0.35）：在它表面贴细节
+  const face = new THREE.Group();
+  face.position.set(0, -1.12, -0.62); face.rotation.x = 0.35;
+  detail.add(face);
+  const put = (parent, w, h, d, m, x, y, z) => { const b = box(w, h, d, m); b.position.set(x, y, z); parent.add(b); return b; };
+  // 面板分块缝
+  put(face, 2.3, 0.012, 0.006, mPanelLo, 0, 0.2, 0.352);
+  put(face, 2.3, 0.012, 0.006, mPanelLo, 0, -0.2, 0.352);
+  for (const x of [-0.78, -0.26, 0.26, 0.78]) put(face, 0.012, 0.5, 0.006, mPanelLo, x, 0, 0.352);
+  // 顶部高光边
+  put(face, 2.3, 0.018, 0.008, mEdge, 0, 0.245, 0.353);
+  // 按钮矩阵（左）
+  const btnCols = [basic(0xff5a4a), basic(0xffc24a), basic(0x6cf0a0), basic(0x5fd0ff), lam(0xd8e2ea)];
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 5; c++) {
+    const x = -1.02 + c * 0.085, y = 0.13 - r * 0.085;
+    put(face, 0.066, 0.066, 0.01, mFrame, x, y, 0.354);
+    put(face, 0.046, 0.046, 0.014, btnCols[(r * 2 + c) % 5], x, y, 0.358);
+    put(face, 0.02, 0.012, 0.016, basic(0xffffff), x - 0.01, y + 0.014, 0.36);
+  }
+  // 拨动开关（右）
+  for (let c = 0; c < 4; c++) {
+    const x = 0.66 + c * 0.11, y = 0.1;
+    put(face, 0.07, 0.1, 0.01, mFrame, x, y, 0.354);
+    put(face, 0.022, 0.06, 0.03, lam(0xc9d5df), x, y + (c % 2 ? 0.02 : -0.02), 0.366).rotation.x = c % 2 ? -0.5 : 0.5;
+    put(face, 0.03, 0.03, 0.012, c % 2 ? basic(0x6cf0a0) : basic(0xffc24a), x, y - 0.085, 0.356);
+  }
+  // 中间：状态灯排 + 小显示条
+  for (let c = 0; c < 8; c++) put(face, 0.04, 0.025, 0.012, [basic(0x6cf0a0), basic(0x5fe3ff), basic(0xffc24a), basic(0xff5a4a)][c % 4], -0.2 + c * 0.058, 0.12, 0.356);
+  put(face, 0.46, 0.09, 0.01, mFrame, 0, -0.02, 0.354);
+  put(face, 0.42, 0.06, 0.012, basic(0x0a3550), 0, -0.02, 0.357);
+  for (let c = 0; c < 9; c++) put(face, 0.028, 0.035, 0.014, c < 6 ? basic(0x5fe3ff) : basic(0x1d5f7a), -0.18 + c * 0.045, -0.02, 0.36);
+  // 旋钮
+  for (const x of [-0.18, 0.18]) { const k = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.03, 8), lam(0xb8c6d3)); k.rotation.x = Math.PI / 2; k.position.set(x, -0.14, 0.365); face.add(k); put(face, 0.008, 0.03, 0.01, mFrame, x, -0.13, 0.382); }
+  // 铆钉
+  for (let c = 0; c < 16; c++) { put(face, 0.014, 0.014, 0.008, mEdge, -1.08 + c * 0.144, 0.225, 0.354); put(face, 0.014, 0.014, 0.008, mEdge, -1.08 + c * 0.144, -0.225, 0.354); }
+
+  // 仪表台顶沿：状态灯加大，便于在像素里看见
+  // 操纵杆（中央偏左前方）保留原有橙色杆
+
+  // 侧台：原本在画面外，向内移并抬高，做成可见的侧控制台
+  window.__pxSide = [];
+})();
+
+/* ===================== 像素驾驶室细节：可见的仪表台斜面上铺像素屏幕、按钮、开关、指示灯、铆钉 ===================== */
+(function pixelCockpitDetail() {
+  const D = cockpit.userData.pxDetail; if (D) D.visible = false;
+  const mkTex = (w, h, draw) => {
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const g = c.getContext("2d");
+    const t = new THREE.CanvasTexture(c);
+    t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false;
+    t.colorSpace = THREE.SRGBColorSpace;
+    const api = { c, g, t, w, h, draw };
+    draw(api, 0); t.needsUpdate = true;
+    return api;
+  };
+  const R = (g, x, y, w, h, col) => { g.fillStyle = col; g.fillRect(Math.round(x), Math.round(y), w, h); };
+  const circ = (g, cx, cy, r, col, fill) => {
+    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+      const d = Math.sqrt(x * x + y * y);
+      if (fill ? d <= r + 0.3 : (d <= r + 0.45 && d >= r - 0.75)) R(g, cx + x, cy + y, 1, 1, col);
+    }
+  };
+  const line = (g, x0, y0, x1, y1, col) => {
+    x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+    let dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx - dy;
+    for (let i = 0; i < 300; i++) { R(g, x0, y0, 1, 1, col); if (x0 === x1 && y0 === y1) break; const e2 = 2 * err; if (e2 > -dy) { err -= dy; x0 += sx; } if (e2 < dx) { err += dx; y0 += sy; } }
+  };
+  // 像素文字（3x5）
+  const FONT = { A:["010","101","111","101","101"],B:["110","101","110","101","110"],C:["011","100","100","100","011"],D:["110","101","101","101","110"],E:["111","100","110","100","111"],F:["111","100","110","100","100"],G:["011","100","101","101","011"],H:["101","101","111","101","101"],I:["111","010","010","010","111"],K:["101","110","100","110","101"],L:["100","100","100","100","111"],M:["101","111","111","101","101"],N:["101","111","111","111","101"],O:["010","101","101","101","010"],P:["110","101","110","100","100"],R:["110","101","110","101","101"],S:["011","100","010","001","110"],T:["111","010","010","010","010"],U:["101","101","101","101","111"],V:["101","101","101","101","010"],W:["101","101","111","111","101"],X:["101","101","010","101","101"],Y:["101","101","010","010","010"],"0":["111","101","101","101","111"],"1":["010","110","010","010","111"],"2":["111","001","111","100","111"],"3":["111","001","111","001","111"],"4":["101","101","111","001","001"],"5":["111","100","111","001","111"],"6":["111","100","111","101","111"],"7":["111","001","010","010","010"],"8":["111","101","111","101","111"],"9":["111","101","111","001","111"],"-":["000","000","111","000","000"],"%":["101","001","010","100","101"]," ":["000","000","000","000","000"] };
+  const txt = (g, x, y, s, col) => { let cx = x; for (const ch of s) { const f = FONT[ch]; if (f) for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++) if (f[r][c] === "1") R(g, cx + c, y + r, 1, 1, col); cx += 4; } };
+  const scan = (g, w, h) => { for (let y = 1; y < h - 1; y += 2) { g.fillStyle = "rgba(0,0,0,0.20)"; g.fillRect(1, y, w - 2, 1); } };
+  const frameScr = (g, w, h, bg) => { R(g, 0, 0, w, h, "#8fa4b6"); R(g, 1, 1, w - 2, h - 2, "#1b2a38"); R(g, 2, 2, w - 4, h - 4, bg); R(g, 1, 1, w - 2, 1, "#c9d8e4"); R(g, 1, h - 2, w - 2, 1, "#0b141d"); };
+
+  const radar = mkTex(40, 40, (a, t) => {
+    const g = a.g;
+    frameScr(g, 40, 40, "#07283c");
+    circ(g, 20, 20, 16, "#1f7fa0", false); circ(g, 20, 20, 11, "#176a88", false); circ(g, 20, 20, 6, "#176a88", false);
+    R(g, 20, 4, 1, 32, "#176a88"); R(g, 4, 20, 32, 1, "#176a88");
+    const sw = t * 2.2;
+    for (let k = 5; k >= 0; k--) { const aa = sw - k * 0.1; line(g, 20, 20, 20 + Math.cos(aa) * 15, 20 + Math.sin(aa) * 15, k === 0 ? "#d8fff4" : k < 3 ? "#4fd8b8" : "#1f7f74"); }
+    const dots = state.enemies.map(e => e.g.position).concat(state.boss ? [state.boss.g.position] : []);
+    for (const p of dots) {
+      const x = 20 + (p.x - state.px) * 0.45, y = 20 + p.z * 0.065;
+      if (Math.hypot(x - 20, y - 20) < 15) { const big = state.boss && p === state.boss.g.position; R(g, x - 1, y - 1, big ? 3 : 2, big ? 3 : 2, big ? "#ff5a4a" : "#ffd166"); }
+    }
+    R(g, 20, 18, 1, 1, "#ffffff"); R(g, 19, 19, 3, 1, "#bffff0"); R(g, 18, 20, 5, 1, "#7fffe0");
+    scan(g, 40, 40);
+  });
+  const dial = (g, cx, cy, r, val, col) => {
+    circ(g, cx, cy, r + 1, "#9fb4c4", false);
+    circ(g, cx, cy, r, "#0b2638", true);
+    for (let i = 0; i <= 8; i++) { const an = Math.PI * 0.75 + i / 8 * Math.PI * 1.5; R(g, cx + Math.cos(an) * (r - 1.5), cy + Math.sin(an) * (r - 1.5), 1, 1, i >= 7 ? "#ff8a6a" : "#d8ecf8"); }
+    const v = clamp(val, 0, 1), steps = 20;
+    for (let i = 0; i <= Math.round(v * steps); i++) { const an = Math.PI * 0.75 + i / steps * Math.PI * 1.5; R(g, cx + Math.cos(an) * (r - 3), cy + Math.sin(an) * (r - 3), 1, 1, col); }
+    const an = Math.PI * 0.75 + v * Math.PI * 1.5;
+    line(g, cx, cy, cx + Math.cos(an) * (r - 3), cy + Math.sin(an) * (r - 3), "#ffffff");
+    R(g, cx - 1, cy - 1, 2, 2, "#c9d5df");
+  };
+  const bar = (g, x, y, w, h, v, col) => { R(g, x, y, w, h, "#04141f"); R(g, x + 1, y + 1, w - 2, h - 2, "#0e2c42"); const n = Math.round(clamp(v, 0, 1) * (w - 2)); for (let i = 0; i < n; i += 2) R(g, x + 1 + i, y + 1, 1, h - 2, col); };
+  const left = mkTex(56, 36, (a, t) => {
+    const g = a.g;
+    frameScr(g, 56, 36, "#0a2234");
+    const spd = 0.55 + 0.1 * Math.sin(state.time * 3) + state.level * 0.08;
+    dial(g, 15, 17, 10, spd, "#5fd0ff");
+    dial(g, 40, 17, 10, 0.5 + 0.3 * Math.sin(state.py * 0.1 + 1), "#ffd166");
+    txt(g, 9, 29, "SPD", "#9fe6ff"); txt(g, 35, 29, "ALT", "#ffe2a0");
+    scan(g, 56, 36);
+  });
+  const right = mkTex(56, 36, (a, t) => {
+    const g = a.g;
+    frameScr(g, 56, 36, "#0a2234");
+    const hull = state.hull / 100;
+    dial(g, 15, 16, 10, hull, hull < 0.3 ? "#ff6a4a" : "#6cf0a0");
+    txt(g, 8, 29, String(Math.max(0, Math.ceil(state.hull))).padStart(3, "0") + "%", hull < 0.3 ? "#ff9a7a" : "#a8ffd0");
+    txt(g, 30, 4, "NRG", "#bfe6ff");
+    bar(g, 30, 10, 22, 4, 0.7 + 0.3 * Math.sin(state.time * 1.7), "#5fe3ff");
+    txt(g, 30, 16, "SUP", "#bfe6ff");
+    for (let i = 0; i < 3; i++) { R(g, 31 + i * 7, 22, 5, 5, "#04141f"); R(g, 32 + i * 7, 23, 3, 3, i < state.lives ? "#6cf0a0" : "#2a3a4b"); }
+    for (let x = 0; x < 22; x++) R(g, 30 + x, 30 + Math.round(Math.sin(x * 0.7 + state.time * 6) * 1.5), 1, 1, "#7fffe0");
+    scan(g, 56, 36);
+  });
+  const keypad = mkTex(40, 28, (a, t) => {
+    const g = a.g;
+    frameScr(g, 40, 28, "#23374a");
+    const cols = ["#ff5a4a", "#ffc24a", "#6cf0a0", "#5fd0ff", "#d8e2ea", "#ff9a3c"];
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 5; c++) {
+      const x = 4 + c * 7, y = 4 + r * 7;
+      R(g, x, y + 1, 5, 5, "#0e1a26"); R(g, x, y, 5, 5, cols[(r * 3 + c) % 6]); R(g, x + 1, y + 1, 2, 1, "#ffffff");
+    }
+  });
+  const switches = mkTex(40, 28, (a, t) => {
+    const g = a.g;
+    frameScr(g, 40, 28, "#23374a");
+    for (let c = 0; c < 4; c++) {
+      const x = 5 + c * 8, up = (c + Math.floor(t * 0.5)) % 2 === 0;
+      R(g, x, 5, 5, 12, "#0e1a26"); R(g, x + 1, 6, 3, 10, "#16283a");
+      R(g, x + 1, up ? 6 : 11, 3, 5, "#d8e2ea"); R(g, x + 1, up ? 6 : 11, 3, 1, "#ffffff");
+      R(g, x + 1, 20, 3, 3, up ? "#6cf0a0" : "#ffc24a");
+    }
+  });
+
+  // 放置：仪表台朝向飞行员的斜面（局部坐标由射线测得）
+  const panel = new THREE.Group(); cockpit.add(panel);
+  const camLocal = new THREE.Vector3(0, 0.3, 0); // 相机在 cockpit 局部坐标中的位置
+  const place = (api, x, y, z, w, h) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: api.t, side: THREE.DoubleSide, toneMapped: false }));
+    const p = new THREE.Vector3(x, y, z);
+    const dir = camLocal.clone().sub(p).normalize();
+    p.addScaledVector(dir, 0.02);
+    m.position.copy(p);
+    m.lookAt(new THREE.Vector3(0, 0, 0));
+    panel.add(m);
+    return m;
+  };
+  // 斜面方向：屏幕竖直向下 => 局部 y 减小、z 增大
+  place(radar, 0, -0.805, -1.205, 0.34, 0.34);
+  place(left, -0.62, -0.805, -1.205, 0.50, 0.32);
+  place(right, 0.62, -0.805, -1.205, 0.50, 0.32);
+  place(keypad, -1.00, -0.80, -1.21, 0.26, 0.18);
+  place(switches, 1.00, -0.80, -1.21, 0.26, 0.18);
+
+  // 斜面上的指示灯排、铆钉、面板缝、高光线
+  const box = (w, h, d, m) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  const put = (w, h, d, m, x, y, z) => { const b = box(w, h, d, m); b.position.set(x, y, z); b.rotation.x = -0.62; panel.add(b); return b; };
+  const basic = (hex) => new THREE.MeshBasicMaterial({ color: hex, toneMapped: false });
+  const lam = (hex) => new THREE.MeshLambertMaterial({ color: hex });
+  const surf = (x, yScr) => { // 由屏幕纵坐标估计斜面局部 y,z（线性近似）
+    const k = (yScr - 680) / 30; return [-0.79 - 0.05 * k, -1.22 + 0.04 * k];
+  };
+  // 指示灯排（雷达上方）
+  for (let i = 0; i < 12; i++) {
+    const [yy, zz] = surf(0, 672);
+    put(0.035, 0.022, 0.012, [basic(0x6cf0a0), basic(0x5fe3ff), basic(0xffc24a), basic(0xff5a4a)][i % 4], -0.33 + i * 0.06, yy, zz + 0.012);
+  }
+  // 铆钉：斜面左右边缘
+  for (const x of [-1.12, 1.12]) for (let i = 0; i < 4; i++) { const [yy, zz] = surf(0, 676 + i * 12); put(0.016, 0.016, 0.01, lam(0xb8c8d6), x, yy, zz + 0.01); }
+
+  // 下方前脸（朝飞行员的竖面）：面板缝、高光边、散热格栅
+  const front = new THREE.Group(); cockpit.add(front);
+  // 前脸可见区域在屏幕 y > 625? 由射线：dashFront 顶面。改为在下方区域加一条亮边和格栅
+  window.__pxPanel = { panel, radar, left, right };
+
+  let pt = 0;
+  const _di = drawInstruments;
+  drawInstruments = function (dt) {
+    _di(dt);
+    pt += dt; if (pt < 0.07) return; pt = 0;
+    for (const a of [radar, left, right, switches]) { a.draw(a, state.time); a.t.needsUpdate = true; }
+  };
+})();
+
+/* ===================== 像素朋克：卡通分档光照 + 描边 + 更大像素块 + 朋克撞色；重绘像素朋克驾驶室 ===================== */
+(function pixelPunk() {
+  const PX = window.__PX;
+  // ---- 1. 更大的像素块 ----
+  PX.hLand = 180; PX.hPort = 320;
+  dispatchEvent(new Event("resize"));
+
+  // ---- 2. 卡通分档光照 + 物体描边（反向外壳） ----
+  const gradData = new Uint8Array([70, 150, 215, 255]);
+  const grad = new THREE.DataTexture(gradData, 4, 1, THREE.RedFormat);
+  grad.minFilter = THREE.NearestFilter; grad.magFilter = THREE.NearestFilter; grad.generateMipmaps = false; grad.needsUpdate = true;
+  const outlineMat = new THREE.MeshBasicMaterial({ color: 0x1b1438, side: THREE.BackSide });
+  const toonCache = new Map();
+  const stats = window.__punkStats = { toon: 0, outline: 0, sprites: 0 };
+  const isCockpit = (o) => { let p = o; while (p) { if (p === cockpit || p === hud) return true; p = p.parent; } return false; };
+  const toToon = (m) => {
+    if (!m || toonCache.has(m)) return toonCache.get(m) || m;
+    if (!(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial)) return m;
+    const t = new THREE.MeshToonMaterial({
+      color: m.color ? m.color.clone() : new THREE.Color(0xffffff), map: m.map || null, gradientMap: grad,
+      transparent: m.transparent, opacity: m.opacity, side: m.side, alphaTest: m.alphaTest, vertexColors: m.vertexColors,
+      depthWrite: m.depthWrite, fog: m.fog,
+    });
+    if (m.emissive) { t.emissive = m.emissive.clone(); t.emissiveMap = m.emissiveMap || null; }
+    if (m.onBeforeCompile && m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) { t.onBeforeCompile = m.onBeforeCompile; if (m.customProgramCacheKey) t.customProgramCacheKey = m.customProgramCacheKey; }
+    toonCache.set(m, t); stats.toon++;
+    return t;
+  };
+  const convert = (root, outlines) => {
+    const meshes = [];
+    root.traverse(o => { if (o.isMesh && !o.userData.punkDone) meshes.push(o); if (o.isSprite && o.material && o.material.transparent && o.material.alphaTest < 0.4) { o.material.alphaTest = 0.45; stats.sprites++; } });
+    for (const o of meshes) {
+      o.userData.punkDone = true;
+      if (Array.isArray(o.material)) o.material = o.material.map(toToon); else o.material = toToon(o.material);
+      const m = Array.isArray(o.material) ? o.material[0] : o.material;
+      if (!outlines || !m || m.transparent || o.userData.noOutline) continue;
+      if (m.isShaderMaterial || o === sky || o === sea || !m.isMeshToonMaterial) continue;
+      if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+      if (o.geometry.boundingSphere && o.geometry.boundingSphere.radius > 400) continue;
+      if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+      const r = o.geometry.boundingSphere ? o.geometry.boundingSphere.radius : 1;
+      const ws = o.getWorldScale(new THREE.Vector3());
+      const wr = r * Math.max(ws.x, ws.y, ws.z);
+      if (wr < 6) continue;
+      const th = Math.min(0.06, Math.max(0.012, 0.9 / Math.max(1, r)));
+      let ol;
+      if (o.isInstancedMesh) { ol = new THREE.InstancedMesh(o.geometry, outlineMat, o.count); ol.instanceMatrix = o.instanceMatrix; }
+      else ol = new THREE.Mesh(o.geometry, outlineMat);
+      ol.scale.setScalar(1 + th);
+      ol.userData.punkOutline = true;
+      ol.raycast = () => {};
+      o.add(ol); stats.outline++;
+    }
+  };
+  const convertAll = () => {
+    convert(scene, true);
+    convert(cockpit, false);
+  };
+  convertAll();
+  window.__punkConvert = convertAll;
+  // 新生成的敌机 / Boss 也要转换
+  for (const fn of ["spawnEnemy", "startBoss", "spawnGate"]) {
+    try { const f = eval(fn); if (typeof f === "function") { const w = function () { const r = f.apply(this, arguments); convertAll(); return r; }; eval(fn + " = w"); } } catch (e) { console.warn("punk wrap", fn, e); }
+  }
+
+  // ---- 3. 后期：深度+颜色描边、分档色板、朋克撞色 ----
+  const rt = PX.rt;
+  rt.depthTexture = new THREE.DepthTexture(2, 2);
+  rt.depthTexture.type = THREE.UnsignedIntType;
+  const q = PX.qmat;
+  q.uniforms.tDepth = { value: rt.depthTexture };
+  q.uniforms.camNF = { value: new THREE.Vector2(camera.near, camera.far) };
+  q.fragmentShader = [
+    "uniform sampler2D tD; uniform sampler2D tDepth; uniform vec2 res; uniform vec2 camNF; varying vec2 vUv;",
+    "vec3 toSRGB(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0/2.4)) - 0.055, step(vec3(0.0031308), c)); }",
+    "float linD(vec2 uv){ float z = texture2D(tDepth, uv).x; float n = camNF.x, f = camNF.y; return (n * f) / (f - z * (f - n)); }",
+    "float lum(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }",
+    "void main(){",
+    "  vec2 px = floor(vUv * res); vec2 uv = (px + 0.5) / res; vec2 e = 1.0 / res;",
+    "  vec3 c = toSRGB(texture2D(tD, uv).rgb);",
+    "  float d = linD(uv);",
+    "  float dl = linD(uv - vec2(e.x, 0.0)), dr = linD(uv + vec2(e.x, 0.0)), du = linD(uv + vec2(0.0, e.y)), dd = linD(uv - vec2(0.0, e.y));",
+    "  float edgeD = 0.0;",
+    "  if (d < dl * 0.90 && d < dl - 0.6) edgeD = 1.0; if (d < dr * 0.90 && d < dr - 0.6) edgeD = 1.0;",
+    "  if (d < du * 0.90 && d < du - 0.6) edgeD = 1.0; if (d < dd * 0.90 && d < dd - 0.6) edgeD = 1.0;",
+    "  vec3 cl = toSRGB(texture2D(tD, uv - vec2(e.x, 0.0)).rgb), cr = toSRGB(texture2D(tD, uv + vec2(e.x, 0.0)).rgb);",
+    "  vec3 cu = toSRGB(texture2D(tD, uv + vec2(0.0, e.y)).rgb), cd = toSRGB(texture2D(tD, uv - vec2(0.0, e.y)).rgb);",
+    "  float edgeC = 0.0 * step(9.30, abs(lum(c) - lum(cl)) + abs(lum(c) - lum(cr)) + abs(lum(c) - lum(cu)) + abs(lum(c) - lum(cd)));",
+    // 提亮暗部，保持明亮白天
+    "  c = pow(clamp(c, 0.0, 1.0), vec3(0.86));",
+    "  float l = lum(c);",
+    // 朋克撞色：亮部偏暖黄，暗部偏蓝紫，整体饱和
+    "  c = mix(vec3(l), c, 1.22);",
+    
+    // 分档色板：每通道 6 档
+    "  vec3 col = floor(clamp(c, 0.0, 1.0) * 5.0 + 0.5) / 5.0;",
+    "  float edge = max(edgeD, edgeC * 0.85);",
+    "  col = mix(col, vec3(0.10, 0.07, 0.22), edge * 0.92);",
+    "  gl_FragColor = vec4(col, 1.0); }"
+  ].join("\n");
+  q.needsUpdate = true;
+})();
+
+/* ===================== 像素海面：分块波浪 + 分档颜色 + 块状浪花，去掉细碎噪点 ===================== */
+(function pixelSea() {
+  seaMat.fragmentShader = [
+    "varying vec3 vW; uniform float time; uniform vec3 camPos, deep, shallow, hor, sunDir;",
+    "float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }",
+    "void main(){",
+    " vec2 p = vW.xz; float d = length(p - camPos.xz);",
+    // 以世界坐标分块，近处块小、远处块大，形成像素海浪
+    " float cell = 3.0 + floor(d / 90.0) * 3.0;",
+    " vec2 q = (floor(p / cell) + 0.5) * cell;",
+    " float h = sin(q.x * 0.055 + q.y * 0.035 + time * 0.9) * 0.9 + sin(-q.x * 0.04 + q.y * 0.07 - time * 1.1) * 0.6 + sin(q.x * 0.12 - q.y * 0.09 + time * 1.5) * 0.3;",
+    " float band = floor((h + 1.8) / 3.6 * 4.0);",
+    " vec3 c;",
+    " if (band <= 0.0) c = vec3(0.10, 0.36, 0.66);",
+    " else if (band < 2.0) c = vec3(0.16, 0.50, 0.80);",
+    " else if (band < 3.0) c = vec3(0.26, 0.64, 0.88);",
+    " else c = vec3(0.40, 0.76, 0.92);",
+    // 块状浪花：波峰上按格子随机出现白色短横
+    " float r = hash(floor(p / cell) + floor(time * 1.5) * 0.0);",
+    " if (band >= 3.0 && r > 0.55) c = vec3(0.86, 0.96, 1.0);",
+    " else if (band >= 2.0 && r > 0.90) c = vec3(0.78, 0.93, 1.0);",
+    // 远处渐变为地平线色
+    " float distFade = smoothstep(500.0, 2200.0, d);",
+    " c = mix(c, vec3(0.62, 0.82, 0.96), distFade * 0.8);",
+    " gl_FragColor = vec4(c, 1.0); }"
+  ].join("\n");
+  seaMat.needsUpdate = true;
+})();
+
+/* ===================== 像素朋克驾驶室：相机前方的像素画仪表台（屏幕、仪表、按钮、开关、铆钉、贴纸、涂鸦） ===================== */
+(function pixelPunkCockpit() {
+  if (window.__pxPanel) window.__pxPanel.panel.visible = false;
+  const oldScreens = [];
+  cockpit.traverse(o => { if (o.isMesh && o.material && o.material.map && o.geometry.type === "PlaneGeometry" && o.geometry.parameters.width < 1) oldScreens.push(o); });
+
+  const PX2 = window.__PX;
+  let LW = PX2.lw, LH = PX2.lh;
+  const cv = document.createElement("canvas"); cv.width = LW; cv.height = LH;
+  const g = cv.getContext("2d");
+  const tex = new THREE.CanvasTexture(cv);
+  tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const quadScene2 = new THREE.Scene();
+  const quadCam2 = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const pm = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false });
+  quadScene2.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), pm));
+
+  const R = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
+  const OUT = "#1b1438";
+  // 带粗描边的矩形
+  const box = (x, y, w, h, fill, ol = OUT) => { R(x, y, w, h, ol); R(x + 1, y + 1, w - 2, h - 2, fill); };
+  const circ = (cx, cy, r, col, fill) => {
+    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+      const d = Math.sqrt(x * x + y * y);
+      if (fill ? d <= r + 0.3 : (d <= r + 0.45 && d >= r - 0.75)) R(cx + x, cy + y, 1, 1, col);
+    }
+  };
+  const line = (x0, y0, x1, y1, col) => {
+    x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+    let dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx - dy;
+    for (let i = 0; i < 400; i++) { R(x0, y0, 1, 1, col); if (x0 === x1 && y0 === y1) break; const e2 = 2 * err; if (e2 > -dy) { err -= dy; x0 += sx; } if (e2 < dx) { err += dx; y0 += sy; } }
+  };
+  const FONT = { A:["010","101","111","101","101"],B:["110","101","110","101","110"],C:["011","100","100","100","011"],D:["110","101","101","101","110"],E:["111","100","110","100","111"],F:["111","100","110","100","100"],G:["011","100","101","101","011"],H:["101","101","111","101","101"],I:["111","010","010","010","111"],K:["101","110","100","110","101"],L:["100","100","100","100","111"],M:["101","111","111","101","101"],N:["101","111","111","111","101"],O:["111","101","101","101","111"],P:["110","101","110","100","100"],R:["110","101","110","101","101"],S:["011","100","010","001","110"],T:["111","010","010","010","010"],U:["101","101","101","101","111"],V:["101","101","101","101","010"],W:["101","101","111","111","101"],X:["101","101","010","101","101"],Y:["101","101","010","010","010"],Z:["111","001","010","100","111"],"0":["111","101","101","101","111"],"1":["010","110","010","010","111"],"2":["111","001","111","100","111"],"3":["111","001","111","001","111"],"4":["101","101","111","001","001"],"5":["111","100","111","001","111"],"6":["111","100","111","101","111"],"7":["111","001","010","010","010"],"8":["111","101","111","101","111"],"9":["111","101","111","001","111"],"-":["000","000","111","000","000"],"%":["101","001","010","100","101"],"!":["010","010","010","000","010"]," ":["000","000","000","000","000"] };
+  const txt = (x, y, s, col) => { let cx = x; for (const ch of String(s)) { const f = FONT[ch]; if (f) for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++) if (f[r][c] === "1") R(cx + c, y + r, 1, 1, col); cx += 4; } };
+  const tw = (s) => String(s).length * 4 - 1;
+  const rivet = (x, y) => { R(x, y, 2, 2, "#0f2a3a"); R(x, y, 1, 1, "#dff6ff"); };
+  const screw = (x, y) => { R(x, y, 3, 3, OUT); R(x + 1, y + 1, 1, 1, "#c9d8e4"); };
+
+  // 像素闪电
+  const bolt = (x, y, col, ol) => {
+    const shape = ["...##", "..##.", ".##..", "####.", "..##.", ".##..", "##..."];
+    for (let pass = 0; pass < 2; pass++) for (let r = 0; r < shape.length; r++) for (let c = 0; c < 5; c++) if (shape[r][c] === "#") {
+      if (pass === 0) R(x + c - 1, y + r - 1, 3, 3, ol); else R(x + c, y + r, 1, 1, col);
+    }
+  };
+  const star = (x, y, col, ol) => {
+    const shape = ["...#...", "...#...", "#######", ".#####.", "..###..", ".##.##.", "##...##"];
+    for (let pass = 0; pass < 2; pass++) for (let r = 0; r < shape.length; r++) for (let c = 0; c < 7; c++) if (shape[r][c] === "#") {
+      if (pass === 0) R(x + c - 1, y + r - 1, 3, 3, ol); else R(x + c, y + r, 1, 1, col);
+    }
+  };
+  const hazard = (x, y, w, h) => { for (let i = -h; i < w; i += 4) for (let k = 0; k < h; k++) { const xx = x + i + k; if (xx >= x && xx < x + w) R(xx, y + k, 2, 1, "#1b1438"); else if (xx >= x && xx < x + w) {} } };
+
+  const dial = (cx, cy, r, val, col) => {
+    circ(cx, cy, r + 2, OUT, true);
+    circ(cx, cy, r + 1, "#8fa4b6", true);
+    circ(cx, cy, r, "#0b2638", true);
+    circ(cx, cy - 1, r - 1, "#0e3048", false);
+    for (let i = 0; i <= 8; i++) { const an = Math.PI * 0.75 + i / 8 * Math.PI * 1.5; R(cx + Math.cos(an) * (r - 1), cy + Math.sin(an) * (r - 1), 1, 1, i >= 7 ? "#ff5a7a" : "#e8f6ff"); }
+    const v = clamp(val, 0, 1), steps = 22;
+    for (let i = 0; i <= Math.round(v * steps); i++) { const an = Math.PI * 0.75 + i / steps * Math.PI * 1.5; R(cx + Math.cos(an) * (r - 3), cy + Math.sin(an) * (r - 3), 1, 1, col); R(cx + Math.cos(an) * (r - 4), cy + Math.sin(an) * (r - 4), 1, 1, col); }
+    const an = Math.PI * 0.75 + v * Math.PI * 1.5;
+    line(cx, cy, cx + Math.cos(an) * (r - 3), cy + Math.sin(an) * (r - 3), "#ffffff");
+    R(cx - 1, cy - 1, 3, 3, OUT); R(cx, cy, 1, 1, "#ffcf4a");
+  };
+  const segbar = (x, y, w, h, v, col) => {
+    R(x, y, w, h, OUT); R(x + 1, y + 1, w - 2, h - 2, "#0a2234");
+    const n = Math.round(clamp(v, 0, 1) * (w - 2));
+    for (let i = 0; i < n; i += 3) R(x + 1 + i, y + 1, 2, h - 2, col);
+  };
+
+  const draw = () => {
+    LW = cv.width; LH = cv.height;
+    g.clearRect(0, 0, LW, LH);
+    const portrait = LH > LW;
+    const t = state.time;
+    // 布局：仪表台占画面底部
+    const top = Math.round(LH * (portrait ? 0.555 : 0.70));          // 仪表台顶边
+    const lipH = 5;
+    // 顶沿（朝外的唇边）
+    R(0, top - 2, LW, 2, OUT);
+    R(0, top, LW, lipH, "#5f8fb0");
+    R(0, top, LW, 1, "#bfe6ff");
+    R(0, top + lipH - 1, LW, 1, "#2b5270");
+    // 警示斜纹（左右两段）
+    for (const x0 of [6, LW - 46]) for (let i = 0; i < 40; i += 5) { R(x0 + i, top + 1, 2, 3, "#ffcf3a"); R(x0 + i + 2, top + 1, 3, 3, "#1b1438"); }
+    // 主体面板
+    const py = top + lipH;
+    R(0, py, LW, LH - py, OUT);
+    R(0, py + 1, LW, LH - py - 1, "#2f7f8c");
+    R(0, py + 1, LW, 1, "#6fc2c8");
+    // 面板分区
+    const base = "#2f7f8c", dark = "#256774", lite = "#49a0aa";
+    // 左右侧台（斜切）
+    R(0, py + 1, 62, LH - py, dark);
+    R(LW - 62, py + 1, 62, LH - py, dark);
+    for (let k = 0; k < LH - py; k++) { R(62 + Math.floor(k * 0.25), py + 1 + k, 1, 1, OUT); R(LW - 63 - Math.floor(k * 0.25), py + 1 + k, 1, 1, OUT); }
+    // 铆钉
+    for (let x = 4; x < LW; x += 12) rivet(x, py + 3);
+    for (let x = 4; x < LW; x += 12) rivet(x, LH - 4);
+
+    // ===== 左侧：速度 / 高度 仪表 =====
+    const spd = 0.55 + 0.1 * Math.sin(t * 3) + state.level * 0.08;
+    box(66, py + 6, 62, 38, "#12384a");
+    R(67, py + 7, 60, 1, "#3f7f96");
+    dial(81, py + 23, 10, spd, "#3fe0ff");
+    dial(113, py + 23, 10, 0.5 + 0.3 * Math.sin(state.py * 0.1 + 1), "#ffcf3a");
+    txt(81 - tw("SPD") / 2, py + 37, "SPD", "#9ff0ff");
+    txt(113 - tw("ALT") / 2, py + 37, "ALT", "#ffe59a");
+    // 速度数字
+    // ===== 左按钮区 =====
+    box(6, py + 7, 52, 24, "#1f5662");
+    const cols = ["#ff4f6d", "#ffcf3a", "#5cff9a", "#3fd8ff", "#f4f7ff", "#ff8a3c"];
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 5; c++) {
+      const x = 10 + c * 9, y = py + 10 + r * 10;
+      R(x, y + 1, 7, 7, OUT); R(x, y, 7, 7, OUT); R(x + 1, y + 1, 5, 5, cols[(r * 3 + c) % 6]); R(x + 1, y + 1, 2, 1, "#ffffff"); R(x + 1, y + 5, 5, 1, "#00000033");
+    }
+    // 左侧贴纸：闪电
+    bolt(14, py + 34, "#ffe23a", OUT);
+    txt(24, py + 36, "ZAP", "#ffe23a");
+
+    // ===== 中央雷达 =====
+    box(132, py + 5, 56, 42, "#06283a");
+    R(133, py + 6, 54, 1, "#1d5f7a");
+    const rx = 160, ry = py + 26;
+    circ(rx, ry, 18, "#0a3550", true);
+    circ(rx, ry, 18, "#2aa7b8", false); circ(rx, ry, 12, "#1d7f95", false); circ(rx, ry, 6, "#1d7f95", false);
+    R(rx, ry - 18, 1, 37, "#1d7f95"); R(rx - 18, ry, 37, 1, "#1d7f95");
+    const sw = t * 2.2;
+    for (let k = 6; k >= 0; k--) { const aa = sw - k * 0.09; line(rx, ry, rx + Math.cos(aa) * 17, ry + Math.sin(aa) * 17, k === 0 ? "#d8fff4" : k < 3 ? "#4fd8b8" : "#1f7f74"); }
+    const dots = state.enemies.map(e => e.g.position).concat(state.boss ? [state.boss.g.position] : []);
+    for (const p of dots) {
+      const x = rx + (p.x - state.px) * 0.5, y = ry + p.z * 0.07;
+      if (Math.hypot(x - rx, y - ry) < 16) { const big = state.boss && p === state.boss.g.position; R(x - 1, y - 1, big ? 3 : 2, big ? 3 : 2, big ? "#ff4f6d" : "#ffd166"); }
+    }
+    R(rx, ry - 2, 1, 1, "#ffffff"); R(rx - 1, ry - 1, 3, 1, "#bffff0"); R(rx - 2, ry, 5, 1, "#7fffe0");
+    for (let y = py + 7; y < py + 46; y += 2) { g.fillStyle = "rgba(0,0,0,0.18)"; g.fillRect(133, y, 54, 1); }
+    // 雷达上方状态灯
+    for (let i = 0; i < 8; i++) { const on = (Math.floor(t * 3) + i) % 5 !== 0; R(136 + i * 6, py + 1 - 0, 4, 3, OUT); R(137 + i * 6, py + 1, 2, 1, on ? ["#5cff9a", "#3fe0ff", "#ffcf3a", "#ff4f6d"][i % 4] : "#234"); }
+
+    // ===== 右侧：机体 / 支援 =====
+    box(192, py + 6, 62, 38, "#12384a");
+    R(193, py + 7, 60, 1, "#3f7f96");
+    const hull = state.hull / 100;
+    dial(207, py + 22, 10, hull, hull < 0.3 ? "#ff4f6d" : "#5cff9a");
+    txt(207 - tw("HULL") / 2, py + 37, "HULL", hull < 0.3 ? "#ff9ab0" : "#a8ffd0");
+    txt(222, py + 10, "NRG", "#bfe6ff");
+    segbar(222, py + 16, 28, 5, 0.7 + 0.3 * Math.sin(t * 1.7), "#3fe0ff");
+    txt(222, py + 23, "SUP", "#bfe6ff");
+    for (let i = 0; i < 3; i++) { R(235 + i * 6, py + 23, 5, 5, OUT); R(236 + i * 6, py + 24, 3, 3, i < state.lives ? "#5cff9a" : "#2a3a4b"); }
+    txt(222, py + 31, String(Math.max(0, Math.ceil(state.hull))).padStart(3, "0") + "%", "#ffffff");
+    for (let x = 0; x < 28; x++) R(222 + x, py + 39 + Math.round(Math.sin(x * 0.7 + t * 6) * 1.5), 1, 1, "#7fffe0");
+
+    // ===== 右侧开关区 =====
+    box(262, py + 7, 52, 24, "#1f5662");
+    for (let c = 0; c < 4; c++) {
+      const x = 267 + c * 12, up = (c + Math.floor(t * 0.4)) % 2 === 0;
+      R(x, py + 10, 7, 14, OUT); R(x + 1, py + 11, 5, 12, "#0e2a3a");
+      R(x + 2, up ? py + 12 : py + 17, 3, 6, "#e8f0f6"); R(x + 2, up ? py + 12 : py + 17, 3, 1, "#ffffff");
+      R(x + 2, py + 25, 3, 3, OUT); R(x + 3, py + 26, 1, 1, up ? "#5cff9a" : "#ffcf3a");
+    }
+    // 右侧贴纸：星 + 涂鸦
+    star(266, py + 35, "#ff5fa8", OUT);
+    txt(278, py + 36, "GO!", "#ff9ad0");
+
+    if (portrait) {
+      // ===== 竖屏：重新铺面板，按窄屏两列排 =====
+      R(0, py + 1, LW, LH - py, dark);
+      R(0, py + 1, LW, 1, "#6fc2c8");
+      for (let x = 4; x < LW; x += 12) rivet(x, LH - 4);
+      const half = Math.floor(LW / 2);
+      // 第一排：左按钮 + 右 SPD/ALT
+      box(4, py + 6, half - 8, 24, "#1f5662");
+      for (let r = 0; r < 2; r++) for (let c = 0; c < 5; c++) {
+        const x = 8 + c * 9, y = py + 9 + r * 10;
+        if (x + 7 > half - 5) continue;
+        R(x, y, 7, 7, OUT); R(x + 1, y + 1, 5, 5, cols[(r * 3 + c) % 6]); R(x + 1, y + 1, 2, 1, "#ffffff");
+      }
+      box(half + 2, py + 6, LW - half - 6, 38, "#12384a");
+      dial(half + 16, py + 22, 9, spd, "#3fe0ff");
+      dial(half + 42, py + 22, 9, 0.5 + 0.3 * Math.sin(state.py * 0.1 + 1), "#ffcf3a");
+      txt(half + 16 - tw("SPD") / 2, py + 36, "SPD", "#9ff0ff");
+      txt(half + 42 - tw("ALT") / 2, py + 36, "ALT", "#ffe59a");
+      bolt(8, py + 34, "#ffe23a", OUT);
+      txt(18, py + 36, "ZAP", "#ffe23a");
+      // 第二排：雷达 + 机体
+      const y2 = py + 48;
+      box(4, y2, half - 8, 42, "#06283a");
+      const prx = Math.round(half / 2), pry = y2 + 21, pr = Math.min(17, Math.floor(half / 2) - 6);
+      circ(prx, pry, pr, "#0a3550", true);
+      circ(prx, pry, pr, "#2aa7b8", false); circ(prx, pry, Math.round(pr * 0.6), "#1d7f95", false);
+      R(prx, pry - pr, 1, pr * 2 + 1, "#1d7f95"); R(prx - pr, pry, pr * 2 + 1, 1, "#1d7f95");
+      for (let k = 6; k >= 0; k--) { const aa = t * 2.2 - k * 0.09; line(prx, pry, prx + Math.cos(aa) * (pr - 1), pry + Math.sin(aa) * (pr - 1), k === 0 ? "#d8fff4" : k < 3 ? "#4fd8b8" : "#1f7f74"); }
+      for (const p of dots) { const x = prx + (p.x - state.px) * 0.4, y = pry + p.z * 0.06; if (Math.hypot(x - prx, y - pry) < pr - 2) { const big = state.boss && p === state.boss.g.position; R(x - 1, y - 1, big ? 3 : 2, big ? 3 : 2, big ? "#ff4f6d" : "#ffd166"); } }
+      box(half + 2, y2, LW - half - 6, 42, "#12384a");
+      dial(half + 16, y2 + 19, 9, hull, hull < 0.3 ? "#ff4f6d" : "#5cff9a");
+      txt(half + 16 - tw("HULL") / 2, y2 + 33, "HULL", "#a8ffd0");
+      txt(half + 30, y2 + 6, String(Math.max(0, Math.ceil(state.hull))).padStart(3, "0") + "%", "#ffffff");
+      segbar(half + 30, y2 + 14, Math.max(8, LW - half - 36), 5, 0.7 + 0.3 * Math.sin(t * 1.7), "#3fe0ff");
+      for (let i = 0; i < 3; i++) { R(half + 30 + i * 6, y2 + 22, 5, 5, OUT); R(half + 31 + i * 6, y2 + 23, 3, 3, i < state.lives ? "#5cff9a" : "#2a3a4b"); }
+      star(half + 32, y2 + 31, "#ff5fa8", OUT);
+      txt(half + 44, y2 + 33, "GO!", "#ff9ad0");
+    }
+    // 面板缝与高光线
+    if (!portrait) R(64, LH - 8, 192, 1, dark);
+    tex.needsUpdate = true;
+  };
+
+  // 把像素画布挂到渲染链末端：在像素化之后以同样的低分辨率覆盖
+  const _render = renderer.render.bind(renderer);
+  renderer.render = function (sc, cam) {
+    _render(sc, cam);
+    if (sc !== scene) return;
+    
+    if (cv.width !== PX2.lw || cv.height !== PX2.lh) { cv.width = PX2.lw; cv.height = PX2.lh; }
+    draw();
+    const ac = renderer.autoClear;
+    renderer.autoClear = false;
+    _render(quadScene2, quadCam2);
+    renderer.autoClear = ac;
+  };
+  // 提示文字上移，避免压住仪表
+  const hs = document.createElement("style");
+  hs.textContent = "#hint{bottom:auto !important; top:44% !important; background:#1b1438; padding:2px 6px; color:#ffe9a8 !important;}" +
+    "@media (orientation: landscape) { #fire { bottom: auto !important; top: 44% !important; width:64px !important; height:64px !important; } }" +
+    "@media (orientation: portrait) { #fire { bottom: auto !important; top: 40% !important; right: 8px !important; width:64px !important; height:64px !important; } }";
+  document.head.appendChild(hs);
+  window.__punkCockpit = { cv, draw };
+})();
 titleCard();
 requestAnimationFrame(frame);
 </script>
